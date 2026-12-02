@@ -6,6 +6,13 @@ never breaks anything.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
+### Upgrade steps
+
+- Kata now opens in Professional mode, which hides the built-in parallel texts.
+  Press `P` in the Library, or run `kata --personal`, to see them as before.
+
 ### Added
 
 - Professional and Personal modes. Kata starts in Professional mode every launch,
