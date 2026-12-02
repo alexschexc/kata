@@ -1,6 +1,6 @@
 # Kata
 
-Kata is a terminal reader written in Rust. It shows parallel texts side by side, keeps daily reading plans, and reads your own EPUB books. It is one self-contained executable: no network, Python, or other runtime is needed.
+Kata is a terminal reader written in Rust. It shows parallel texts side by side, keeps daily reading plans, and displays your own EPUB books. It is one self-contained executable: no network, Python, or other runtime is needed.
 
 Status: beta. Linux is tested locally. The macOS (Apple silicon) and Windows (x64) builds are built and smoke-tested on native CI runners (GitHub Actions), not yet by hand on real machines.
 
