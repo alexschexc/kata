@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='kata-library-') as folder:
     pid, m = pty.fork()
     if pid == 0:
         os.environ.update(HOME=str(tmp), XDG_CONFIG_HOME=str(tmp / 'cfg'), XDG_STATE_HOME=str(tmp / 'st'), KATA_IMAGES='off')
-        os.execv(str(BIN), [str(BIN), '--state', str(tmp / 's.json')])
+        os.execv(str(BIN), [str(BIN), '--personal', '--state', str(tmp / 's.json')])
     fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack('HHHH', 36, 120, 0, 0))
     data = bytearray()
 

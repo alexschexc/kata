@@ -3,6 +3,7 @@
 use crate::tui::{ChooseOptions, Tui};
 use kata_core::catalog::Entry;
 use kata_core::library::{self, Location};
+use kata_core::mode::Visibility;
 use kata_core::plan::Plan;
 use kata_core::source;
 use std::io;
@@ -17,6 +18,10 @@ pub enum Choice {
     BuildPlan,
     Plans,
     Theme,
+    /// Switch between Professional and Personal mode.
+    ToggleMode,
+    /// Add the book (index into the shelf) to the Personal list, or remove it.
+    TogglePersonal(usize),
     /// A live ingest finished: reload the book list and reopen the Library.
     Reload,
 }
@@ -24,6 +29,8 @@ pub enum Choice {
 /// Ingested documents offered in the Library after the built-in titles.
 #[derive(Debug, Clone, Default)]
 pub struct Book {
+    /// File name in the library folder; the Personal list is keyed by it.
+    pub file: String,
     pub title: String,
     pub author: String,
     pub chapters: u32,
@@ -198,7 +205,20 @@ pub fn reads_bible(plan: &Plan) -> bool {
         .any(|stream| stream.library.is_none())
 }
 
-/// The Library: built-in titles, plans, ingested books, search and folder setup.
+/// What one Library row opens.
+#[derive(Clone, Copy)]
+enum Row {
+    Title(usize),
+    Plans,
+    Book(usize),
+    Search,
+    Theme,
+    Mode,
+    Folders,
+}
+
+/// The Library: titles (Personal mode only), plans, ingested books, search, mode and folder
+/// setup. Professional mode hides the built-in titles, Personal-list books and their plans.
 pub fn run(
     tui: &mut Tui,
     plans: &[Entry],
@@ -206,28 +226,44 @@ pub fn run(
     last_free: Location,
     notice: &str,
     books: &[Book],
+    visibility: &Visibility,
 ) -> io::Result<Option<Choice>> {
     let titles = library::titles();
-    let visible = visible_titles();
+    let visible = if visibility.personal() {
+        visible_titles()
+    } else {
+        Vec::new()
+    };
     let mut labels: Vec<String> = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
     // What the `/` filter searches: title and author only, never the descriptions.
     let mut haystack: Vec<String> = Vec::new();
     let mut selected_title = 0;
-    for (row, &index) in visible.iter().enumerate() {
+    for &index in &visible {
         let title = &titles[index];
         if index == last_free.title {
-            selected_title = row;
+            selected_title = rows.len();
         }
         labels.push(format!("{} · {}", title.name, title.description));
         haystack.push(title.name.to_string());
+        rows.push(Row::Title(index));
     }
+    let plan_count = plans
+        .iter()
+        .filter(|entry| visibility.plan_visible(&entry.plan))
+        .count();
     haystack.push("Reading plans".into());
     labels.push(format!(
-        "Reading plans · {} {} · daily assignments, saved progress, build or remove plans",
-        plans.len(),
-        if plans.len() == 1 { "plan" } else { "plans" }
+        "Reading plans · {plan_count} {} · daily assignments, saved progress, build or remove plans",
+        if plan_count == 1 { "plan" } else { "plans" }
     ));
-    for book in books {
+    rows.push(Row::Plans);
+    let mut shown_books = 0;
+    for (index, book) in books.iter().enumerate() {
+        if !visibility.book_visible(&book.file) {
+            continue;
+        }
+        shown_books += 1;
         haystack.push(format!("{} {}", book.title, book.author));
         let author = if book.author.is_empty() {
             String::new()
@@ -235,28 +271,47 @@ pub fn run(
             format!(" · {}", book.author)
         };
         labels.push(format!(
-            "{}{author} · {} chapters",
-            book.title, book.chapters
+            "{}{author} · {} chapters{}",
+            book.title,
+            book.chapters,
+            if visibility.is_personal_book(&book.file) {
+                " · Personal"
+            } else {
+                ""
+            }
         ));
+        rows.push(Row::Book(index));
     }
-    if !books.is_empty() {
+    if shown_books > 0 {
         haystack.push("Search all books".into());
         labels.push("Search all books · find a word or phrase across every converted book".into());
+        rows.push(Row::Search);
     }
     haystack.push("Theme".into());
     labels.push(format!(
         "Theme · {} · switch the colour palette",
         crate::theme::names()[crate::theme::current()]
     ));
+    rows.push(Row::Theme);
+    haystack.push("Mode".into());
+    labels.push(format!(
+        "Mode · {} · switch to {} mode (P)",
+        visibility.mode.name(),
+        visibility.mode.toggled().name()
+    ));
+    rows.push(Row::Mode);
     haystack.push("Ingest folders".into());
     labels.push(
         "Ingest folders · choose where EPUBs are read from and converted books are kept".into(),
     );
+    rows.push(Row::Folders);
     while !tui.is_interrupted() {
         let options = ChooseOptions {
             haystack: Some(&haystack),
             removable_rows: 0,
             reload_on_ingest: true,
+            hotkeys: b"Pm",
+            footer: "j/k select · number · Enter opens · / filter · P switch mode · m add/remove book on Personal list · Esc/q quit",
         };
         let Some(picked) =
             tui.choose_opts("Library", notice, &labels, selected_title, 1, &options)?
@@ -266,30 +321,21 @@ pub fn run(
         let title_row = match picked {
             crate::tui::Choice::Pick(row) | crate::tui::Choice::Remove(row) => row,
             crate::tui::Choice::Reload => return Ok(Some(Choice::Reload)),
+            crate::tui::Choice::Key(b'P', _) => return Ok(Some(Choice::ToggleMode)),
+            crate::tui::Choice::Key(_, row) => match rows[row] {
+                Row::Book(index) => return Ok(Some(Choice::TogglePersonal(index))),
+                _ => continue,
+            },
         };
-        let plans_row = visible.len();
-        let books_end = plans_row + 1 + books.len();
-        if title_row == plans_row {
-            return Ok(Some(Choice::Plans));
-        }
-        if title_row < books_end && title_row > plans_row {
-            return Ok(Some(Choice::Book(title_row - plans_row - 1)));
-        }
-        if !books.is_empty() && title_row == books_end {
-            return Ok(Some(Choice::SearchBooks));
-        }
-        let theme_row = if books.is_empty() {
-            books_end
-        } else {
-            books_end + 1
+        let title_index = match rows[title_row] {
+            Row::Plans => return Ok(Some(Choice::Plans)),
+            Row::Book(index) => return Ok(Some(Choice::Book(index))),
+            Row::Search => return Ok(Some(Choice::SearchBooks)),
+            Row::Theme => return Ok(Some(Choice::Theme)),
+            Row::Mode => return Ok(Some(Choice::ToggleMode)),
+            Row::Folders => return Ok(Some(Choice::Folders)),
+            Row::Title(index) => index,
         };
-        if title_row == theme_row {
-            return Ok(Some(Choice::Theme));
-        }
-        if title_row > theme_row {
-            return Ok(Some(Choice::Folders));
-        }
-        let title_index = visible[title_row];
         // A title offers free reading and its own plans; all plans (any book) are also under
         // Library → Reading plans.
         let title = &titles[title_index];

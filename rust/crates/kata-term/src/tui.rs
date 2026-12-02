@@ -507,10 +507,16 @@ pub enum Choice {
     Remove(usize),
     /// A live ingest finished with new books: the caller reloads and reopens the menu.
     Reload,
+    /// One of `ChooseOptions::hotkeys` was pressed on this row of `labels`.
+    Key(u8, usize),
 }
 
 #[derive(Default)]
 pub struct ChooseOptions<'a> {
+    /// Extra keys the menu returns as `Choice::Key` with the highlighted row.
+    pub hotkeys: &'a [u8],
+    /// Replaces the default key hint on the bottom line when not empty.
+    pub footer: &'a str,
     /// Text each row is matched against by the `/` filter (default: the label).
     pub haystack: Option<&'a [String]>,
     /// The first N rows can be removed with `x` (after a y confirmation).
@@ -849,7 +855,7 @@ impl Tui {
             )?
             .and_then(|choice| match choice {
                 Choice::Pick(index) | Choice::Remove(index) => Some(index),
-                Choice::Reload => None,
+                Choice::Reload | Choice::Key(..) => None,
             }))
     }
 
@@ -926,7 +932,9 @@ impl Tui {
                             w.push_str(clipped("Type to filter · Enter keeps the filter · Esc clears · Backspace deletes", columns));
                         } else {
                             w.push_str(clipped(
-                                if options.removable_rows > 0 {
+                                if !options.footer.is_empty() {
+                                    options.footer
+                                } else if options.removable_rows > 0 {
                                     "j/k select · number · Enter opens · / filter · x remove · Esc/q back"
                                 } else {
                                     "j/k select · type number · Enter opens · / filter · Esc/q back (or quit at Library)"
@@ -1026,6 +1034,9 @@ impl Tui {
                     visible = refilter(labels, options.haystack, "");
                     picker.selected = kept.min(visible.len().saturating_sub(1));
                     continue;
+                }
+                if options.hotkeys.contains(&key) && picker.selected < visible.len() {
+                    return Ok(Some(Choice::Key(key, visible[picker.selected])));
                 }
                 if key == b'x' && options.removable_rows > 0 {
                     if picker.selected < visible.len()

@@ -18,7 +18,7 @@ def session(tmp, reply):
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack('HHHH', ROWS, COLS, 1500, 900))
     env = dict(os.environ, HOME=str(tmp), XDG_CONFIG_HOME=str(tmp / 'cfg'), XDG_STATE_HOME=str(tmp / 'state'))
-    p = subprocess.Popen([str(BIN), '--state', str(tmp / 'st.json')], stdin=s, stdout=s, stderr=s,
+    p = subprocess.Popen([str(BIN), '--personal', '--state', str(tmp / 'st.json')], stdin=s, stdout=s, stderr=s,
                          start_new_session=True, env=env, cwd='/tmp')
     data = bytearray()
     answered = [False]

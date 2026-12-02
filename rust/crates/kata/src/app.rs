@@ -11,6 +11,7 @@ use kata_core::graphics::Capabilities;
 use kata_core::ingest::{self, Folders, IndexEntry};
 use kata_core::layout::{self, Row};
 use kata_core::library::{self, Location};
+use kata_core::mode::{Mode, Visibility};
 use kata_core::paths::{self, Kind};
 use kata_core::picker::Action;
 use kata_core::plan_builder::LibraryOption;
@@ -53,6 +54,7 @@ fn shelve(shelf: &mut Shelf, entries: Vec<IndexEntry>) {
     shelf.books = entries
         .iter()
         .map(|entry| Book {
+            file: entry.file.clone(),
             title: entry.title.clone(),
             author: entry.author.clone(),
             chapters: entry.chapters,
@@ -357,6 +359,7 @@ fn open_book(
 fn search_books(
     tui: &mut Tui,
     shelf: &Shelf,
+    visibility: &Visibility,
     base: &str,
     caps: Capabilities,
 ) -> io::Result<(Exit, Option<String>)> {
@@ -372,7 +375,12 @@ fn search_books(
     const LIMIT: usize = 2000;
     let (mut found, mut labels): (Vec<(usize, Position)>, Vec<String>) = (Vec::new(), Vec::new());
     let (mut occurrences, mut books_with_hits) = (0, 0);
+    let mut searched = 0;
     for (index, entry) in shelf.entries.iter().enumerate() {
+        if !visibility.book_visible(&entry.file) {
+            continue;
+        }
+        searched += 1;
         let Ok(doc) = load_book(shelf, index) else {
             continue;
         };
@@ -413,10 +421,7 @@ fn search_books(
     if found.is_empty() {
         return Ok((
             Exit::Home,
-            Some(format!(
-                "No matches for “{raw}” in {} books.",
-                shelf.entries.len()
-            )),
+            Some(format!("No matches for “{raw}” in {} books.", searched)),
         ));
     }
     let description = format!(
@@ -445,10 +450,13 @@ fn search_books(
 }
 
 /// Every converted book with its plan units, for the plan builder.
-fn library_options(tui: &Tui, shelf: &Shelf) -> Vec<LibraryOption> {
+fn library_options(tui: &Tui, shelf: &Shelf, visibility: &Visibility) -> Vec<LibraryOption> {
     let _ = tui.status("Measuring chapters and sections of converted books…");
     let mut out = Vec::new();
     for (index, entry) in shelf.entries.iter().enumerate() {
+        if !visibility.book_visible(&entry.file) {
+            continue;
+        }
         let Ok(doc) = load_book(shelf, index) else {
             continue;
         };
@@ -473,12 +481,19 @@ fn library_options(tui: &Tui, shelf: &Shelf) -> Vec<LibraryOption> {
 fn build_plan(
     tui: &mut Tui,
     shelf: &Shelf,
+    visibility: &Visibility,
     plans: &mut Catalog,
     user_plans: &Path,
     preset: Option<&str>,
 ) -> Result<(Option<usize>, String), Box<dyn Error>> {
-    let options = library_options(tui, shelf);
-    let saved = match kata_term::plan_builder::run(tui, user_plans, &options, preset) {
+    let options = library_options(tui, shelf, visibility);
+    let saved = match kata_term::plan_builder::run(
+        tui,
+        user_plans,
+        &options,
+        preset,
+        visibility.personal(),
+    ) {
         Err(error) => return Ok((None, format!("Plan builder failed: {error}."))),
         Ok(None) => return Ok((None, "Plan builder closed without saving.".into())),
         Ok(Some(path)) => path,
@@ -997,16 +1012,20 @@ fn plans_menu(
     selected: &mut usize,
     base: &str,
     user_plans: &Path,
+    visibility: &Visibility,
 ) -> Result<Option<Choice>, Box<dyn Error>> {
     let mut note = String::from(
         "Pick a plan to read, build a new one, or press x to remove one you no longer want.",
     );
     while !tui.is_interrupted() {
-        let mut labels: Vec<String> = plans
-            .entries
+        // Rows are the plans this mode may show; `shown[row]` is the catalog index.
+        let shown: Vec<usize> = (0..plans.entries.len())
+            .filter(|&i| visibility.plan_visible(&plans.entries[i].plan))
+            .collect();
+        let mut labels: Vec<String> = shown
             .iter()
-            .enumerate()
-            .map(|(i, entry)| {
+            .map(|&i| {
+                let entry = &plans.entries[i];
                 format!(
                     "{} · {} days · {}{}",
                     entry.plan.name(),
@@ -1019,21 +1038,27 @@ fn plans_menu(
         labels.push("＋ Build a new plan · choose books, length, and parallel streams".into());
         let options = ChooseOptions {
             haystack: None,
-            removable_rows: plans.entries.len(),
+            removable_rows: shown.len(),
             reload_on_ingest: false,
+            ..ChooseOptions::default()
         };
-        let initial = (*selected).min(labels.len() - 1);
+        let initial = shown
+            .iter()
+            .position(|&i| i == *selected)
+            .unwrap_or(0)
+            .min(labels.len() - 1);
         match tui.choose_opts("Reading plans", &note, &labels, initial, 1, &options)? {
-            None | Some(tui::Choice::Reload) => break,
-            Some(tui::Choice::Pick(index)) => {
-                return Ok(Some(if index == plans.entries.len() {
+            None | Some(tui::Choice::Reload | tui::Choice::Key(..)) => break,
+            Some(tui::Choice::Pick(row)) => {
+                return Ok(Some(if row == shown.len() {
                     Choice::BuildPlan
                 } else {
-                    Choice::Plan(index)
+                    Choice::Plan(shown[row])
                 }));
             }
-            Some(tui::Choice::Remove(index)) => {
-                if plans.entries.len() <= 1 {
+            Some(tui::Choice::Remove(row)) => {
+                let index = shown[row];
+                if shown.len() <= 1 {
                     note = "Keep at least one plan; build another before removing this one.".into();
                     continue;
                 }
@@ -1054,8 +1079,10 @@ fn plans_menu(
                 note = format!("Removed \"{name}\". Saved progress for it was kept.");
                 plans.remove(index);
                 if *selected == index {
-                    *selected = 0;
-                    catalog::save_selected(base, &plans.entries[0].id)?;
+                    *selected = (0..plans.entries.len())
+                        .find(|&i| visibility.plan_visible(&plans.entries[i].plan))
+                        .unwrap_or(0);
+                    catalog::save_selected(base, &plans.entries[*selected].id)?;
                 } else if *selected > index {
                     *selected -= 1;
                 }
@@ -1065,7 +1092,12 @@ fn plans_menu(
     Ok(None)
 }
 
-pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str>) -> AppResult {
+pub fn run(
+    base: &str,
+    explicit_plan: Option<&str>,
+    initial_passage: Option<&str>,
+    personal: bool,
+) -> AppResult {
     let mut plans = Catalog::new();
     plans.add("builtin:optina", OPTINA.as_bytes())?;
     plans.add("builtin:gospels", GOSPELS.as_bytes())?;
@@ -1112,6 +1144,14 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
         None
     };
     let mut override_query: Option<String> = initial_passage.map(str::to_string);
+    let mut visibility = Visibility::load(
+        base,
+        if personal || explicit_plan.is_some() || initial_passage.is_some() {
+            Mode::Personal
+        } else {
+            Mode::Professional
+        },
+    )?;
     let mut finder = SearchState::default();
     let mut build_for: Option<String> = None;
     // Column editions are one app-wide choice (not per reading location).
@@ -1171,6 +1211,7 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
                 last_free,
                 &notice,
                 &shelf.books,
+                &visibility,
             ) {
                 Err(error) => {
                     notice = format!(
@@ -1190,6 +1231,26 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
             Choice::Reload => {
                 // The Library asked to be rebuilt; the top of the loop reloads the books.
                 active = None;
+                continue;
+            }
+            Choice::ToggleMode => {
+                active = None;
+                visibility.mode = visibility.mode.toggled();
+                notice = format!("{} mode.", visibility.mode.name());
+                continue;
+            }
+            Choice::TogglePersonal(index) => {
+                active = None;
+                let file = shelf.entries[index].file.clone();
+                let title = shelf.entries[index].title.clone();
+                let listed = visibility.toggle_book(&file);
+                notice = match visibility.save(base) {
+                    Err(error) => format!("Cannot save the Personal list: {error}."),
+                    Ok(()) if listed => {
+                        format!("\"{title}\" is on the Personal list: shown in Personal mode only.")
+                    }
+                    Ok(()) => format!("\"{title}\" is off the Personal list."),
+                };
                 continue;
             }
             Choice::Theme => {
@@ -1228,12 +1289,13 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
                 let mut choices = vec!["Read · resume where you left off".to_string()];
                 let mut plan_rows: Vec<usize> = Vec::new();
                 for (p, plan_entry) in plans.entries.iter().enumerate() {
-                    if plan_entry
-                        .plan
-                        .config()
-                        .streams
-                        .iter()
-                        .any(|stream| stream.library.as_deref() == Some(file.as_str()))
+                    if visibility.plan_visible(&plan_entry.plan)
+                        && plan_entry
+                            .plan
+                            .config()
+                            .streams
+                            .iter()
+                            .any(|stream| stream.library.as_deref() == Some(file.as_str()))
                     {
                         choices.push(format!(
                             "Reading plan · {} · {} days",
@@ -1271,7 +1333,7 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
             }
             Choice::SearchBooks => {
                 active = None;
-                let (exit, note) = search_books(&mut tui, &shelf, base, graphics)?;
+                let (exit, note) = search_books(&mut tui, &shelf, &visibility, base, graphics)?;
                 if exit == Exit::Quit {
                     return Ok(());
                 }
@@ -1279,7 +1341,14 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
                 continue;
             }
             Choice::Plans => {
-                active = plans_menu(&mut tui, &mut plans, &mut selected, base, &user_plans)?;
+                active = plans_menu(
+                    &mut tui,
+                    &mut plans,
+                    &mut selected,
+                    base,
+                    &user_plans,
+                    &visibility,
+                )?;
                 continue;
             }
             Choice::BuildPlan => {
@@ -1287,6 +1356,7 @@ pub fn run(base: &str, explicit_plan: Option<&str>, initial_passage: Option<&str
                 let (saved, message) = build_plan(
                     &mut tui,
                     &shelf,
+                    &visibility,
                     &mut plans,
                     &user_plans,
                     build_for.as_deref(),

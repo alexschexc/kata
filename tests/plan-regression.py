@@ -8,7 +8,7 @@ class UI:
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 150, 0, 0))
-        self.p = subprocess.Popen([str(BIN), '--state', str(state)], cwd=cwd, env=env, stdin=self.slave, stdout=self.slave, stderr=self.slave, start_new_session=True)
+        self.p = subprocess.Popen([str(BIN), '--personal', '--state', str(state)], cwd=cwd, env=env, stdin=self.slave, stdout=self.slave, stderr=self.slave, start_new_session=True)
         self.data = bytearray()
         self.expect('Library')
         self.send(b'j\r', 'Reading plans')

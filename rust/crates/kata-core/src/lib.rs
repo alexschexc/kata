@@ -17,6 +17,7 @@ pub mod jpeg;
 pub mod keys;
 pub mod layout;
 pub mod library;
+pub mod mode;
 pub mod paths;
 pub mod picker;
 pub mod plan;

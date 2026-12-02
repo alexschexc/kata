@@ -160,6 +160,7 @@ pub fn run(
     plans_dir: &Path,
     options: &[LibraryOption],
     preset: Option<&str>,
+    bible: bool,
 ) -> io::Result<Option<String>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut default_name = String::new();
@@ -183,14 +184,21 @@ pub fn run(
     };
     let mut repeat = preset.is_none();
     let mut days: Option<u16> = None;
-    if drafts.is_empty() {
+    if drafts.is_empty() && bible {
         drafts.push(Draft::default());
         if !edit_stream(tui, &mut drafts[0], 1, options)? {
             drafts.pop();
         }
+    } else if drafts.is_empty()
+        && let Some(picked) = pick_library(tui, options)?
+    {
+        drafts.push(Draft {
+            library: Some(picked),
+            unit: default_unit(&options[picked]).to_string(),
+            ..Draft::default()
+        });
     }
     let mut note = String::new();
-    const FIXED_ITEMS: usize = 6;
     while !tui.is_interrupted() {
         let streams: Vec<Stream> = drafts.iter().map(|d| d.stream(options)).collect();
         let longest = streams.iter().map(|s| total(&s.books)).max().unwrap_or(0);
@@ -210,14 +218,18 @@ pub fn run(
                 "Repeat when finished: {}",
                 if repeat { "yes" } else { "no" }
             ),
-            "＋ Add a Bible stream (read alongside the others)".to_string(),
+        ];
+        if bible {
+            labels.push("＋ Add a Bible stream (read alongside the others)".to_string());
+        }
+        labels.push(
             if options.is_empty() {
                 "＋ Add a library book stream (no converted books yet)"
             } else {
                 "＋ Add a library book stream"
             }
             .to_string(),
-        ];
+        );
         for (i, (draft, stream)) in drafts.iter().zip(&streams).enumerate() {
             let per_day = if length > 0 {
                 total(&stream.books) as f64 / f64::from(length)
@@ -257,6 +269,12 @@ pub fn run(
         note.clear();
         let Some(choice) = tui.choose("Build reading plan", &description, &labels, 0, 1)? else {
             return Ok(None);
+        };
+        // Professional mode has no Bible row: skip its number.
+        let choice = if !bible && choice >= 4 {
+            choice + 1
+        } else {
+            choice
         };
         match choice {
             0 => {
@@ -320,7 +338,7 @@ pub fn run(
                 });
             }
             other => {
-                let index = other - FIXED_ITEMS;
+                let index = other - 6;
                 if !edit_stream(tui, &mut drafts[index], index + 1, options)? {
                     drafts.remove(index);
                 }

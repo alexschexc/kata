@@ -37,5 +37,6 @@ pub fn recognized(byte: u8) -> bool {
                 | b'-'
                 | b'_'
                 | b'e'
+                | b'P'
     )
 }

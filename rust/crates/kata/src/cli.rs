@@ -20,7 +20,7 @@ pub(crate) const GOSPELS: &str = include_str!("../../../../config/gospels.json")
 const NOTICES: &str = include_str!("../../../../data/third_party_notices.txt");
 const PROVENANCE: &str = include_str!("../../../../data/provenance.json");
 
-const HELP: &str = "Kata · parallel terminal reader\n  kata                         library → title → free reading or plans\n  kata --passage 'Genesis:1'   ad-hoc passage from any available book\n  kata ingest [--force]        convert new/changed EPUBs and index the library\n    --ingest-dir P --library-dir P   use these folders for this run only\n    --save                           with both flags: remember them\n  --plan PATH                  custom JSON reading plan\n  --state PATH                 isolated persistent state\n  --dump                       plain-text output, no state writes\n  --licenses                   bundled text credits and license notices\n  --detect-graphics            report the terminal's inline image support\n  --check-plan                 print complete cycle, no state writes\n  --complete                   explicitly mark today complete and exit\n  --start-day N                preview starting at plan day N (1-based)\n  --start-day N --confirm      save preceding days as complete; N pending\nKeys: j/k or ↑/↓, Ctrl-d/u, g/G; h/l, ←/→ or Tab focus; s linked scroll;\n      m library; o choose free-reading place; H/L or Shift+←/→ previous/next chapter;\n      p choose plan; d choose day; 1/2/3 sources; c then y complete; q quit.\n      Ctrl+R checks the ingest folder for new EPUBs while Kata is open.\n      / search focused translation; r results; n/N next/previous; x close search.\nVerse-label alignment only: numbering variants need explicit mapping.\n";
+const HELP: &str = "Kata · parallel terminal reader\n  kata                         library → title → free reading or plans\n  kata --passage 'Genesis:1'   ad-hoc passage from any available book\n  kata ingest [--force]        convert new/changed EPUBs and index the library\n    --ingest-dir P --library-dir P   use these folders for this run only\n    --save                           with both flags: remember them\n  --plan PATH                  custom JSON reading plan\n  --state PATH                 isolated persistent state\n  --personal                   start in Personal mode (default: Professional)\n  --dump                       plain-text output, no state writes\n  --licenses                   bundled text credits and license notices\n  --detect-graphics            report the terminal's inline image support\n  --check-plan                 print complete cycle, no state writes\n  --complete                   explicitly mark today complete and exit\n  --start-day N                preview starting at plan day N (1-based)\n  --start-day N --confirm      save preceding days as complete; N pending\nModes: Professional (default) hides the Bible, Personal-list books and their plans;\n      Library P switches to Personal mode; Library m adds/removes a book on the Personal list.\n      --passage and --plan open Personal mode.\nKeys: j/k or ↑/↓, Ctrl-d/u, g/G; h/l, ←/→ or Tab focus; s linked scroll;\n      m library; o choose free-reading place; H/L or Shift+←/→ previous/next chapter;\n      p choose plan; d choose day; 1/2/3 sources; c then y complete; q quit.\n      Ctrl+R checks the ingest folder for new EPUBs while Kata is open.\n      / search focused translation; r results; n/N next/previous; x close search.\nVerse-label alignment only: numbering variants need explicit mapping.\n";
 
 #[derive(Debug)]
 struct CliError(&'static str);
@@ -160,6 +160,7 @@ pub fn run(args: &[String]) -> CliResult {
     let mut state_path: Option<&str> = None;
     let (mut dump, mut check_plan, mut complete, mut confirm) = (false, false, false, false);
     let mut start_day: Option<usize> = None;
+    let mut personal = false;
     if args.len() >= 2 && args[1] == "ingest" {
         return ingest_command(&args[2..]);
     }
@@ -196,6 +197,7 @@ pub fn run(args: &[String]) -> CliResult {
                     _ => start_day = Some(parse_plan_day(value)?),
                 }
             }
+            "--personal" => personal = true,
             "--confirm" => confirm = true,
             "--dump" => dump = true,
             "--check-plan" => check_plan = true,
@@ -221,7 +223,7 @@ pub fn run(args: &[String]) -> CliResult {
         ),
     };
     if !dump && !check_plan && !complete && start_day.is_none() {
-        return crate::app::run(&base, plan_path, passage);
+        return crate::app::run(&base, plan_path, passage, personal);
     }
 
     let remembered = if plan_path.is_none() {

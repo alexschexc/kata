@@ -17,7 +17,7 @@ class Screen:
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
-        self.p = subprocess.Popen([str(BIN), '--state', env['KATA_TEST_STATE']], cwd='/tmp', env=env,
+        self.p = subprocess.Popen([str(BIN), '--personal', '--state', env['KATA_TEST_STATE']], cwd='/tmp', env=env,
                                   stdin=self.slave, stdout=self.slave, stderr=self.slave, start_new_session=True)
         self.data = bytearray()
 

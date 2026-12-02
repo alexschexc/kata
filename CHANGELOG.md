@@ -8,10 +8,20 @@ never breaks anything.
 
 ### Added
 
+- Professional and Personal modes. Kata starts in Professional mode every launch,
+  which hides the built-in parallel texts, every book on the Personal list and
+  the reading plans that cover them, in the Library, Reading plans, plan builder
+  and Search all books. `P` in the Library (or Library → Mode) switches to
+  Personal mode; `kata --personal` starts there. `m` on a Library book adds or
+  removes it from the Personal list, which is saved next to the state file.
 - Ctrl+R checks the ingest folder for new or changed EPUBs while Kata is open,
   from the Library or from any reader. It runs in the background, so you keep
   reading; a line on the screen says when it starts and what it found, and the
   Library lists the new books straight away.
+
+### Changed
+
+- The README no longer describes the built-in texts by name.
 
 ## [0.4.1] - 2026-10-26
 
