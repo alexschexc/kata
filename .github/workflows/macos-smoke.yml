@@ -8,7 +8,7 @@ on:
 jobs:
   rust-macos-arm64:
     # Native build of the Rust port (no Zig, no cross-compilation) on Apple silicon.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
