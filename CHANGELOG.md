@@ -6,6 +6,15 @@ never breaks anything.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
+No code changed. The 0.5.0 tag was cut before the binaries were built, so it had
+no downloads. This release is the same program with the binaries attached.
+
+### Changed
+
+- The README says more plainly how EPUB books are shown.
+
 ## [0.5.0] - 2026-12-02
 
 ### Upgrade steps
